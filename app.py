@@ -1290,21 +1290,47 @@ if metrics.has_child_age_data(fdf):
 
                 # 合算表示（アンケート年齢が取得できた時のみ）
                 if _survey_ages:
-                    # 学校区分/個別年齢で表示形式が違うので変換
+                    import re as _re
+                    # 表示形式を統一（"5歳" or "0-2歳" 等の str）
                     if _age_col == "child_age_bucket":
                         _survey_labels = [age_num_to_group(n) for n in _survey_ages]
                     else:
-                        _survey_labels = [f"{n}歳" for n in _survey_ages]
+                        _survey_labels = [f"{int(n)}歳" for n in _survey_ages]
                     _survey_dist = (
                         pd.DataFrame({"年齢": _survey_labels})
-                        .groupby("年齢").size().reset_index(name="count")
+                        .groupby("年齢", as_index=False).size()
+                        .rename(columns={"size": "count"})
                     )
-                    _ops_ren = _ops_dist.rename(columns={"age": "年齢"})
+                    _ops_ren = _ops_dist.rename(columns={"age": "年齢"}).copy()
+                    # ops 側は Categorical / float 由来などがあり得るので str 化＋"X.0歳"を"X歳"に補正
+                    _ops_ren["年齢"] = (
+                        _ops_ren["年齢"].astype(str)
+                        .str.replace(r"^(\d+)\.0(歳)$", r"\1\2", regex=True)
+                    )
                     _ops_ren["ソース"] = "応対記録"
                     _survey_dist["ソース"] = "アンケート"
                     _combined = pd.concat([_ops_ren, _survey_dist], ignore_index=True)
 
-                    # プロット（積み上げ棒でソース内訳を可視化）
+                    # X 軸を年齢順にソート
+                    def _age_sort_key(label: str) -> tuple:
+                        s = str(label)
+                        if s == "不明":
+                            return (999, 0)
+                        # 学校区分 (0-2歳 / 幼稚園(3-5歳) 等) は AGE_GROUP_ORDER の並び
+                        if s in AGE_GROUP_ORDER:
+                            return (AGE_GROUP_ORDER.index(s), 0)
+                        # 個別年齢 "X歳"
+                        m = _re.match(r"(\d+)", s)
+                        if m:
+                            return (int(m.group(1)), 0)
+                        return (998, 0)
+
+                    _sorted_labels = sorted(
+                        _combined["年齢"].astype(str).unique(),
+                        key=_age_sort_key,
+                    )
+
+                    # プロット（積み上げ棒）
                     import plotly.express as _px
                     _fig = _px.bar(
                         _combined.astype({"年齢": str}),
@@ -1312,6 +1338,7 @@ if metrics.has_child_age_data(fdf):
                         barmode="stack",
                         title=f"{_age_view} 別 件数（応対記録＋アンケート）",
                         labels={"count": "件数"},
+                        category_orders={"年齢": _sorted_labels},
                         color_discrete_map={
                             "応対記録": T["h1_border"],
                             "アンケート": T["h3_border"],

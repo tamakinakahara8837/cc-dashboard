@@ -377,10 +377,19 @@ def bucket_child_age(value: str) -> str:
 
 
 def age_display_label(n: Optional[int]) -> str:
-    """個別年齢の表示ラベル。数値なら "X歳"、None なら "不明"。"""
+    """個別年齢の表示ラベル。数値なら "X歳"、None/NaN なら "不明"。
+
+    pandas Series 上では float 化されうるので int キャスト保険を挟む。
+    """
     if n is None:
         return "不明"
-    return f"{n}歳"
+    try:
+        # NaN 保険
+        if isinstance(n, float) and n != n:
+            return "不明"
+        return f"{int(n)}歳"
+    except (ValueError, TypeError):
+        return "不明"
 
 # 問い合わせ内容の主要カテゴリ（月次シート 4 行目の見出しに合わせる）。
 # これに含まれない値はすべて「その他」に丸める。
