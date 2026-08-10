@@ -176,11 +176,14 @@ def load_brands_config() -> "dict[str, dict]":
                 except Exception:
                     sheets = {}
                 sc = d.get("special_course")
+                survey = d.get("survey_url")
                 result[str(key)] = {
                     "display_name": str(d.get("display_name", key)),
                     "theme": str(d.get("theme", "gold")),
                     "special_course": str(sc) if sc else None,
                     "sheets": sheets,
+                    # 任意: ブランド別アンケートシート（Co-Heart など）
+                    "survey_url": str(survey) if survey else None,
                 }
         except Exception:
             return empty

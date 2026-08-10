@@ -1246,7 +1246,9 @@ if metrics.has_child_age_data(fdf):
             ).fillna(0).astype(int)
             st.dataframe(pivot, use_container_width=True)
 
-        tab_age = st.tabs([
+        # ブランドに survey_url が設定されていれば「📋 アンケート」タブを追加
+        _survey_url = (_current.get("survey_url") if _MULTI_BRAND else None)
+        _age_tab_names = [
             "📊 概要",
             "🚪 解約",
             "🔁 定期回数",
@@ -1255,7 +1257,10 @@ if metrics.has_child_age_data(fdf):
             "☕ コース",
             "🌈 すまいる応援",
             "⚠️ VOC・センター系",
-        ])
+        ]
+        if _survey_url:
+            _age_tab_names.append("📋 アンケート")
+        tab_age = st.tabs(_age_tab_names)
 
         # === 概要 ===
         with tab_age[0]:
@@ -1370,6 +1375,21 @@ if metrics.has_child_age_data(fdf):
                 _cross_table(_cross_voc, "voc")
                 st.caption("温度感上昇 原因")
                 _cross_table(_cross_esc, "escalation_cause")
+
+        # === アンケート（Co-Heartなど survey_url があるブランドのみ） ===
+        if _survey_url:
+            with tab_age[8]:
+                st.caption(
+                    "ブランド専用アンケート（ステップ発送別・POPUP等）を Google Sheets 上で表示。"
+                    "下部のタブでシートを切り替えられます。"
+                )
+                _survey_embed = _survey_url
+                if "widget=true" not in _survey_embed:
+                    _sep = "&" if "?" in _survey_embed else "?"
+                    _survey_embed = f"{_survey_embed}{_sep}widget=true&headers=false"
+                import streamlit.components.v1 as _components
+                _components.iframe(_survey_embed, height=720, scrolling=True)
+                st.caption(f"※ 元シートを開く: [Google Sheets で見る]({_survey_url})")
 
     st.markdown("---")
 
