@@ -1268,6 +1268,14 @@ if metrics.has_child_age_data(fdf):
 
         # === 概要 ===
         with tab_age[0]:
+            # 年齢分布グラフの並び順トグル
+            _sort_mode = st.radio(
+                "年齢分布の並び順",
+                options=["年齢順", "多い順"],
+                horizontal=True,
+                key="age_dist_sort_mode",
+                label_visibility="collapsed",
+            )
             c1, c2 = st.columns([1, 1])
             with c1:
                 # 応対記録の年齢分布
@@ -1311,24 +1319,29 @@ if metrics.has_child_age_data(fdf):
                     _survey_dist["ソース"] = "アンケート"
                     _combined = pd.concat([_ops_ren, _survey_dist], ignore_index=True)
 
-                    # X 軸を年齢順にソート
                     def _age_sort_key(label: str) -> tuple:
                         s = str(label)
                         if s == "不明":
                             return (999, 0)
-                        # 学校区分 (0-2歳 / 幼稚園(3-5歳) 等) は AGE_GROUP_ORDER の並び
                         if s in AGE_GROUP_ORDER:
                             return (AGE_GROUP_ORDER.index(s), 0)
-                        # 個別年齢 "X歳"
                         m = _re.match(r"(\d+)", s)
                         if m:
                             return (int(m.group(1)), 0)
                         return (998, 0)
 
-                    _sorted_labels = sorted(
-                        _combined["年齢"].astype(str).unique(),
-                        key=_age_sort_key,
-                    )
+                    if _sort_mode == "多い順":
+                        # 年齢ごとの合計件数で降順
+                        _totals = (
+                            _combined.groupby("年齢", as_index=False)["count"].sum()
+                            .sort_values("count", ascending=False)
+                        )
+                        _sorted_labels = _totals["年齢"].astype(str).tolist()
+                    else:
+                        _sorted_labels = sorted(
+                            _combined["年齢"].astype(str).unique(),
+                            key=_age_sort_key,
+                        )
 
                     # プロット（積み上げ棒）
                     import plotly.express as _px
@@ -1356,14 +1369,49 @@ if metrics.has_child_age_data(fdf):
                         f"= 合計 **{_ops_n + _sv_n:,} 件**"
                     )
                 else:
-                    st.plotly_chart(
-                        charts.vertical_bar(
-                            _ops_dist.rename(columns={"age": "年齢"}),
-                            "年齢", "count",
-                            f"{_age_view} 別 応対件数",
-                        ),
-                        use_container_width=True,
+                    # ops-only のときもソートモード対応
+                    import re as _re
+                    _ops_only = _ops_dist.rename(columns={"age": "年齢"}).copy()
+                    _ops_only["年齢"] = (
+                        _ops_only["年齢"].astype(str)
+                        .str.replace(r"^(\d+)\.0(歳)$", r"\1\2", regex=True)
                     )
+
+                    def _age_sort_key(label: str) -> tuple:
+                        s = str(label)
+                        if s == "不明":
+                            return (999, 0)
+                        if s in AGE_GROUP_ORDER:
+                            return (AGE_GROUP_ORDER.index(s), 0)
+                        m = _re.match(r"(\d+)", s)
+                        if m:
+                            return (int(m.group(1)), 0)
+                        return (998, 0)
+
+                    if _sort_mode == "多い順":
+                        _ops_only = _ops_only.sort_values("count", ascending=False)
+                        _sorted_labels = _ops_only["年齢"].astype(str).tolist()
+                    else:
+                        _sorted_labels = sorted(
+                            _ops_only["年齢"].astype(str).unique(),
+                            key=_age_sort_key,
+                        )
+
+                    import plotly.express as _px
+                    _fig = _px.bar(
+                        _ops_only.astype({"年齢": str}),
+                        x="年齢", y="count",
+                        title=f"{_age_view} 別 応対件数",
+                        labels={"count": "件数"},
+                        category_orders={"年齢": _sorted_labels},
+                        text="count",
+                    )
+                    _fig.update_traces(
+                        textposition="outside", cliponaxis=False,
+                        marker_color=T["h1_border"],
+                    )
+                    _fig.update_layout(height=360, xaxis_title="", yaxis_title="件数")
+                    st.plotly_chart(_fig, use_container_width=True)
             with c2:
                 _age_reten = metrics.child_age_retention(_fdf_age, age_col=_age_col)
                 if not _age_reten.empty:
