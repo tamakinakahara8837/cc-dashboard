@@ -29,6 +29,7 @@ from data_loader import (
     SHEETS,
     SUBSCRIPTION_ORDER,
     TEAMS,
+    age_num_to_group,
     apply_ops_filters,
     apply_rate_filters,
     detect_age_column,
@@ -1269,15 +1270,73 @@ if metrics.has_child_age_data(fdf):
         with tab_age[0]:
             c1, c2 = st.columns([1, 1])
             with c1:
-                st.plotly_chart(
-                    charts.vertical_bar(
-                        metrics.child_age_distribution(_fdf_age, age_col=_age_col)
-                            .rename(columns={"age": "年齢"}),
-                        "年齢", "count",
-                        f"{_age_view} 別 応対件数",
-                    ),
-                    use_container_width=True,
-                )
+                # 応対記録の年齢分布
+                _ops_dist = metrics.child_age_distribution(_fdf_age, age_col=_age_col)
+
+                # アンケート側の年齢（survey_url が設定されているブランドのみ）
+                _survey_ages: list[int] = []
+                if _survey_url:
+                    _smap = load_survey_data(_survey_url)
+                    for _sname, _sdf in _smap.items():
+                        if _sdf.empty:
+                            continue
+                        _acol = detect_age_column(_sdf)
+                        if _acol is None:
+                            continue
+                        for _v in _sdf[_acol].astype(str):
+                            _n = parse_child_age(_v)
+                            if _n is not None:
+                                _survey_ages.append(_n)
+
+                # 合算表示（アンケート年齢が取得できた時のみ）
+                if _survey_ages:
+                    # 学校区分/個別年齢で表示形式が違うので変換
+                    if _age_col == "child_age_bucket":
+                        _survey_labels = [age_num_to_group(n) for n in _survey_ages]
+                    else:
+                        _survey_labels = [f"{n}歳" for n in _survey_ages]
+                    _survey_dist = (
+                        pd.DataFrame({"年齢": _survey_labels})
+                        .groupby("年齢").size().reset_index(name="count")
+                    )
+                    _ops_ren = _ops_dist.rename(columns={"age": "年齢"})
+                    _ops_ren["ソース"] = "応対記録"
+                    _survey_dist["ソース"] = "アンケート"
+                    _combined = pd.concat([_ops_ren, _survey_dist], ignore_index=True)
+
+                    # プロット（積み上げ棒でソース内訳を可視化）
+                    import plotly.express as _px
+                    _fig = _px.bar(
+                        _combined.astype({"年齢": str}),
+                        x="年齢", y="count", color="ソース",
+                        barmode="stack",
+                        title=f"{_age_view} 別 件数（応対記録＋アンケート）",
+                        labels={"count": "件数"},
+                        color_discrete_map={
+                            "応対記録": T["h1_border"],
+                            "アンケート": T["h3_border"],
+                        },
+                    )
+                    _fig.update_layout(
+                        height=360,
+                        legend=dict(orientation="h", y=-0.2),
+                    )
+                    st.plotly_chart(_fig, use_container_width=True)
+                    _ops_n = int(_ops_dist["count"].sum()) if not _ops_dist.empty else 0
+                    _sv_n = int(_survey_dist["count"].sum())
+                    st.caption(
+                        f"応対記録 {_ops_n:,} 件 ＋ アンケート {_sv_n:,} 件 "
+                        f"= 合計 **{_ops_n + _sv_n:,} 件**"
+                    )
+                else:
+                    st.plotly_chart(
+                        charts.vertical_bar(
+                            _ops_dist.rename(columns={"age": "年齢"}),
+                            "年齢", "count",
+                            f"{_age_view} 別 応対件数",
+                        ),
+                        use_container_width=True,
+                    )
             with c2:
                 _age_reten = metrics.child_age_retention(_fdf_age, age_col=_age_col)
                 if not _age_reten.empty:
