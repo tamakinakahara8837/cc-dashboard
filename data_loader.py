@@ -668,6 +668,76 @@ def discover_tabs(pub_base: str) -> dict[str, str]:
     return {name.strip(): gid for name, gid in entries}
 
 
+def _normalize_survey_base(url: str) -> str:
+    """アンケート用シートURLを CSV エクスポート可能な base URL に整える。
+    `.../pubhtml` や `.../pub` などの末尾を除去。
+    """
+    b = url.strip().rstrip("/")
+    for suf in ("/pubhtml", "/pub"):
+        if b.endswith(suf):
+            b = b[: -len(suf)]
+    return b
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def load_survey_data(survey_url: str) -> "dict[str, pd.DataFrame]":
+    """アンケートシートの全タブを取得して {タブ名: DataFrame} を返す。
+
+    - タブが将来増えても自動対応（`/pubhtml` から動的に発見）
+    - タイムスタンプ列が空の行は落とす（未回答フォーム行の除外）
+    - 失敗したタブはスキップして他タブは返す
+    """
+    if not survey_url:
+        return {}
+    base = _normalize_survey_base(survey_url)
+    try:
+        tabs = discover_tabs(base)
+    except Exception:
+        return {}
+    result: dict[str, pd.DataFrame] = {}
+    for name, gid in tabs.items():
+        try:
+            df = pd.read_csv(_csv_url(base, gid), dtype=str, keep_default_na=False)
+        except Exception:
+            continue
+        if df.empty:
+            result[name] = df
+            continue
+        # タイムスタンプ列を検出
+        ts_col = None
+        for c in df.columns:
+            if "タイムスタンプ" in c or c.lower() == "timestamp":
+                ts_col = c
+                break
+        if ts_col:
+            df = df[df[ts_col].astype(str).str.strip() != ""].reset_index(drop=True)
+        result[name] = df
+    return result
+
+
+def detect_age_column(df: pd.DataFrame) -> "Optional[str]":
+    """アンケートDataFrameから「お子様の年齢」列を推定して返す。
+    候補ヒット: "年齢" を含み、"ご年代"・"年代" ではないもの
+    """
+    if df is None or df.empty:
+        return None
+    candidates = []
+    for c in df.columns:
+        cs = str(c)
+        if "年齢" in cs:
+            # 「ご年代」は保護者側なので除外
+            if "年代" in cs and "年齢" not in cs.split("年代", 1)[1]:
+                continue
+            candidates.append(c)
+    if not candidates:
+        return None
+    # 「お子さま」を含むものを優先
+    for c in candidates:
+        if "お子さま" in c or "お子様" in c:
+            return c
+    return candidates[0]
+
+
 def _csv_url(pub_base: str, gid: str) -> str:
     return f"{pub_base}/pub?gid={gid}&single=true&output=csv"
 

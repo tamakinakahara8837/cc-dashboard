@@ -31,13 +31,16 @@ from data_loader import (
     TEAMS,
     apply_ops_filters,
     apply_rate_filters,
+    detect_age_column,
     explode_multi,
     load_brand_name,
     load_brands_config,
     load_data,
     load_shared_config,
     load_special_course_name,
+    load_survey_data,
     load_theme_name,
+    parse_child_age,
     previous_period,
 )
 
@@ -1379,17 +1382,127 @@ if metrics.has_child_age_data(fdf):
         # === アンケート（Co-Heartなど survey_url があるブランドのみ） ===
         if _survey_url:
             with tab_age[8]:
+                _survey_map: dict = load_survey_data(_survey_url)
+                _tab_names = list(_survey_map.keys())
+                # 全体サマリ
+                _total_responses = sum(len(df) for df in _survey_map.values())
                 st.caption(
-                    "ブランド専用アンケート（ステップ発送別・POPUP等）を Google Sheets 上で表示。"
-                    "下部のタブでシートを切り替えられます。"
+                    f"タブ数 **{len(_tab_names)}** ／ 合計回答 **{_total_responses:,}** 件"
+                    "（タブが増えても自動発見・自動集計）"
                 )
-                _survey_embed = _survey_url
-                if "widget=true" not in _survey_embed:
-                    _sep = "&" if "?" in _survey_embed else "?"
-                    _survey_embed = f"{_survey_embed}{_sep}widget=true&headers=false"
-                import streamlit.components.v1 as _components
-                _components.iframe(_survey_embed, height=720, scrolling=True)
-                st.caption(f"※ 元シートを開く: [Google Sheets で見る]({_survey_url})")
+
+                # サブタブ: サマリ / 年齢分布 / タブ別詳細 / シート埋め込み
+                _sub = st.tabs(["📊 サマリ", "👶 年齢分布（全タブ合算）", "📄 タブ別回答", "🌐 元シート埋め込み"])
+
+                # --- サマリ: 各タブの回答数一覧 ---
+                with _sub[0]:
+                    if _survey_map:
+                        _summary_df = pd.DataFrame(
+                            [
+                                {"アンケート": name, "回答数": len(df), "設問数": len(df.columns)}
+                                for name, df in _survey_map.items()
+                            ]
+                        )
+                        st.dataframe(_summary_df, use_container_width=True, hide_index=True)
+                    else:
+                        st.info("アンケートデータを取得できませんでした。")
+
+                # --- 年齢分布（全タブ合算 + タブ別内訳）---
+                with _sub[1]:
+                    _age_rows: list[dict] = []
+                    _tab_missing_age: list[str] = []
+                    for name, df in _survey_map.items():
+                        if df.empty:
+                            continue
+                        col = detect_age_column(df)
+                        if col is None:
+                            _tab_missing_age.append(name)
+                            continue
+                        for v in df[col].astype(str):
+                            n = parse_child_age(v)
+                            if n is not None:
+                                _age_rows.append({"アンケート": name, "年齢": n})
+                    if _age_rows:
+                        _age_df = pd.DataFrame(_age_rows)
+                        c1, c2 = st.columns([1, 1])
+                        with c1:
+                            # 個別年齢の総合分布
+                            _dist = (
+                                _age_df.groupby("年齢").size()
+                                .reset_index(name="件数")
+                                .sort_values("年齢")
+                            )
+                            _dist["年齢"] = _dist["年齢"].astype(str) + "歳"
+                            st.plotly_chart(
+                                charts.vertical_bar(
+                                    _dist, "年齢", "件数",
+                                    f"年齢別 回答数（合計 {len(_age_df):,} 件）",
+                                ),
+                                use_container_width=True,
+                            )
+                        with c2:
+                            # タブ別 x 年齢のヒートマップ風表
+                            _pivot = _age_df.pivot_table(
+                                index="年齢", columns="アンケート",
+                                aggfunc="size", fill_value=0,
+                            )
+                            _pivot.index = _pivot.index.astype(str) + "歳"
+                            st.markdown("**タブ別 × 年齢 内訳**")
+                            st.dataframe(_pivot, use_container_width=True)
+                        if _tab_missing_age:
+                            st.caption(
+                                "年齢列を検出できなかったタブ: "
+                                + " / ".join(_tab_missing_age)
+                            )
+                    else:
+                        st.info("年齢列を検出できるアンケート回答がまだありません。")
+
+                # --- タブ別回答（全設問の内容を確認） ---
+                with _sub[2]:
+                    if _tab_names:
+                        _picked = st.selectbox(
+                            "表示するアンケート",
+                            _tab_names,
+                            format_func=lambda n: f"{n}（{len(_survey_map[n]):,} 件）",
+                            key="survey_tab_pick",
+                        )
+                        _df_sel = _survey_map[_picked]
+                        st.caption(f"回答 {len(_df_sel):,} 件 ／ 設問 {len(_df_sel.columns)} 列")
+                        st.dataframe(_df_sel, use_container_width=True, height=380, hide_index=True)
+                        # 各設問の値カウント TOP を折りたたみで
+                        with st.expander("🔎 各設問の回答上位を集計"):
+                            if _df_sel.empty:
+                                st.caption("回答がありません。")
+                            else:
+                                for c in _df_sel.columns:
+                                    vals = _df_sel[c].astype(str).str.strip()
+                                    vals = vals[vals != ""]
+                                    if vals.empty:
+                                        continue
+                                    # 複数選択セル（カンマ区切り）は分割
+                                    exploded = vals.str.split(r"\s*,\s*").explode().str.strip()
+                                    exploded = exploded[exploded != ""]
+                                    if exploded.empty:
+                                        continue
+                                    top = exploded.value_counts().head(10)
+                                    st.markdown(f"**{c}**")
+                                    st.dataframe(
+                                        top.rename("件数").reset_index()
+                                            .rename(columns={"index": "回答"}),
+                                        use_container_width=True, hide_index=True,
+                                    )
+                    else:
+                        st.info("アンケートタブがありません。")
+
+                # --- 元シート埋め込み ---
+                with _sub[3]:
+                    _survey_embed = _survey_url
+                    if "widget=true" not in _survey_embed:
+                        _sep = "&" if "?" in _survey_embed else "?"
+                        _survey_embed = f"{_survey_embed}{_sep}widget=true&headers=false"
+                    import streamlit.components.v1 as _components
+                    _components.iframe(_survey_embed, height=720, scrolling=True)
+                    st.caption(f"※ 元シートを開く: [Google Sheets で見る]({_survey_url})")
 
     st.markdown("---")
 
