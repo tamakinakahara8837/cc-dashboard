@@ -675,8 +675,24 @@ def _csv_url(pub_base: str, gid: str) -> str:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _load_ops_one(pub_base: str, gid: str, call_center: str) -> pd.DataFrame:
-    df = pd.read_csv(_csv_url(pub_base, gid), dtype=str, keep_default_na=False)
+    try:
+        df = pd.read_csv(_csv_url(pub_base, gid), dtype=str, keep_default_na=False)
+    except Exception:
+        return pd.DataFrame()  # 取得失敗時は空DFで返し、他ブランドは影響なし
     df = _apply_rename(df)
+
+    # ヘッダの1列目がスプシ側で壊れている（例: 「タイムスタンプ」が消えて謎文字列に）ときの
+    # サルベージ: 位置 0 の列を timestamp 相当として採用する
+    if "timestamp" not in df.columns and len(df.columns) > 0:
+        first_col = df.columns[0]
+        # 明示的にリネームされる列でなければ = 壊れたヘッダとみなして採用
+        if first_col not in COLUMN_RENAME.values():
+            df = df.rename(columns={first_col: "timestamp"})
+
+    if "timestamp" not in df.columns:
+        # それでも見つからなければ空DFで返す（該当ブランドだけ空表示になる）
+        return pd.DataFrame()
+
     keep = [c for c in df.columns if c in set(COLUMN_RENAME.values())]
     df = df[keep].copy()
 
