@@ -148,7 +148,13 @@ _sheets_key: tuple = ()
 
 if _MULTI_BRAND:
     _brand_keys: list[str] = list(_BRANDS_CONFIG.keys())
-    _default_brand_key = _brand_keys[0]
+    # 初期選択: `[shared] default_brand` があればそれを、無ければ最初のブランド
+    _shared_pre = load_shared_config()
+    _configured_default = _shared_pre.get("default_brand", "").strip()
+    _default_brand_key = (
+        _configured_default if _configured_default in _BRANDS_CONFIG
+        else _brand_keys[0]
+    )
     _selected_brand_key = st.session_state.get("selected_brand", _default_brand_key)
     if _selected_brand_key not in _BRANDS_CONFIG:
         _selected_brand_key = _default_brand_key
