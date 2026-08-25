@@ -1165,7 +1165,69 @@ st.caption(
     "「消費者センターワードあり」＋「消費者センター職員からの入電」を"
     "センター系として集計しています。"
 )
-tc1, tc2, tc3 = st.tabs(["解約理由別", "コース別", "定期回数別"])
+tc_month, tc1, tc2, tc3 = st.tabs(["📈 月次推移", "解約理由別", "コース別", "定期回数別"])
+
+# === 月次推移: センターワード / センター職員 / 消費者庁 を月毎に集計 ===
+with tc_month:
+    _center_m = metrics.center_monthly(fdf)
+    if _center_m.empty or _center_m["合計"].sum() == 0:
+        st.info("この条件ではセンター系のデータがありません。")
+    else:
+        _view = st.radio(
+            "表示",
+            options=["折れ線（推移）", "積み上げ棒（内訳）"],
+            horizontal=True,
+            key="center_monthly_view",
+            label_visibility="collapsed",
+        )
+        # 月ラベル: "2026-06" 形式
+        _plot = _center_m.copy()
+        _plot["月"] = pd.to_datetime(_plot["month"]).dt.strftime("%Y-%m")
+        # 消費者庁列はデータが 0 なら凡例から抜く
+        _series_cols = [c for c in ["センターワード", "センター職員", "消費者庁"]
+                        if _plot[c].sum() > 0]
+        _long = _plot.melt(
+            id_vars="月", value_vars=_series_cols,
+            var_name="区分", value_name="件数",
+        )
+        import plotly.express as _px
+        _color_map = {
+            "センターワード": "#ef6c00",
+            "センター職員": "#c62828",
+            "消費者庁": "#6a1b9a",
+        }
+        if _view == "折れ線（推移）":
+            _fig = _px.line(
+                _long, x="月", y="件数", color="区分",
+                markers=True,
+                title="センター系 月次推移",
+                color_discrete_map=_color_map,
+            )
+            _fig.update_traces(line=dict(width=3))
+        else:
+            _fig = _px.bar(
+                _long, x="月", y="件数", color="区分",
+                barmode="stack",
+                title="センター系 月次内訳（積み上げ）",
+                color_discrete_map=_color_map,
+                text="件数",
+            )
+            _fig.update_traces(textposition="inside")
+        _fig.update_layout(
+            height=380, xaxis_title="", yaxis_title="件数",
+            legend=dict(orientation="h", y=-0.2),
+        )
+        st.plotly_chart(_fig, use_container_width=True)
+
+        # 前月比の表示
+        with st.expander("📋 月次データ（表）"):
+            _tbl = _plot[["月"] + _series_cols + ["合計"]].copy()
+            # 前月比（合計）
+            _tbl["前月比"] = _tbl["合計"].diff().fillna(0).astype(int).apply(
+                lambda v: f"{v:+d}" if v else "0"
+            )
+            st.dataframe(_tbl, use_container_width=True, hide_index=True)
+
 with tc1:
     st.plotly_chart(
         charts.horizontal_bar(

@@ -427,6 +427,29 @@ def other_cancel_reason_raw(df: pd.DataFrame) -> pd.DataFrame:
     return counts
 
 
+def center_monthly(df: pd.DataFrame) -> pd.DataFrame:
+    """月次のセンター系件数を「ワード」「職員」「消費者庁」ごとに集計。
+
+    戻り値: columns = ["month", "センターワード", "センター職員", "消費者庁", "合計"]
+    """
+    empty = pd.DataFrame(columns=[
+        "month", "センターワード", "センター職員", "消費者庁", "合計",
+    ])
+    if df.empty or "month" not in df.columns:
+        return empty
+    sub = df.copy()
+    sub["_word"] = sub["voc_center_word"].astype(int)
+    sub["_staff"] = sub["voc_center_staff"].astype(int)
+    sub["_gov"] = sub["voc_shohisho"].astype(int)
+    grp = sub.groupby("month", as_index=False).agg(
+        センターワード=("_word", "sum"),
+        センター職員=("_staff", "sum"),
+        消費者庁=("_gov", "sum"),
+    )
+    grp["合計"] = grp["センターワード"] + grp["センター職員"] + grp["消費者庁"]
+    return grp.sort_values("month").reset_index(drop=True)
+
+
 def center_breakdown(df: pd.DataFrame, group_col: str) -> pd.DataFrame:
     center = df[df["voc_center_word"] | df["voc_center_staff"]].copy()
     if center.empty:
