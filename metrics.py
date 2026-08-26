@@ -432,15 +432,21 @@ def center_monthly(df: pd.DataFrame) -> pd.DataFrame:
 
     戻り値: columns = ["month", "センターワード", "センター職員", "消費者庁", "合計"]
     """
-    empty = pd.DataFrame(columns=[
-        "month", "センターワード", "センター職員", "消費者庁", "合計",
-    ])
-    if df.empty or "month" not in df.columns:
+    cols = ["month", "センターワード", "センター職員", "消費者庁", "合計"]
+    empty = pd.DataFrame(columns=cols)
+    if df is None or df.empty or "month" not in df.columns:
         return empty
-    sub = df.copy()
-    sub["_word"] = sub["voc_center_word"].astype(int)
-    sub["_staff"] = sub["voc_center_staff"].astype(int)
-    sub["_gov"] = sub["voc_shohisho"].astype(int)
+    # 各センター系フラグが列に無い場合は 0 として扱う
+    for c in ("voc_center_word", "voc_center_staff", "voc_shohisho"):
+        if c not in df.columns:
+            return empty
+    # bool -> int 変換を明示的に (Python 3.14/pandas 3.x でも安全)
+    sub = pd.DataFrame({
+        "month": df["month"],
+        "_word": df["voc_center_word"].fillna(False).map(lambda v: 1 if bool(v) else 0),
+        "_staff": df["voc_center_staff"].fillna(False).map(lambda v: 1 if bool(v) else 0),
+        "_gov": df["voc_shohisho"].fillna(False).map(lambda v: 1 if bool(v) else 0),
+    })
     grp = sub.groupby("month", as_index=False).agg(
         センターワード=("_word", "sum"),
         センター職員=("_staff", "sum"),
