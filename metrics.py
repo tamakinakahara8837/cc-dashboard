@@ -456,6 +456,50 @@ def center_monthly(df: pd.DataFrame) -> pd.DataFrame:
     return grp.sort_values("month").reset_index(drop=True)
 
 
+def center_records(df: pd.DataFrame, keyword: str = "") -> pd.DataFrame:
+    """センター系としてカウントされた応対記録を 1 行ずつ返す（自由記述の確認用）。
+
+    対象は月次推移と同じ「センターワード / センター職員 / 消費者庁」のいずれか。
+    戻り値には区分（どの理由でカウントされたか）と自由記述（ネガ・ポジ）を含む。
+    """
+    cols = [
+        "timestamp", "call_center", "agent", "center_kind", "product", "course",
+        "subscription_count", "cancel_reason", "escalation_cause",
+        "note_negative", "note_positive",
+    ]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+
+    def _flag(col: str) -> pd.Series:
+        if col not in df.columns:
+            return pd.Series(False, index=df.index)
+        return df[col].fillna(False).astype(bool)
+
+    word, staff, gov = _flag("voc_center_word"), _flag("voc_center_staff"), _flag("voc_shohisho")
+    sub = df[word | staff | gov].copy()
+    if sub.empty:
+        return pd.DataFrame(columns=cols)
+
+    def _kind(idx) -> str:
+        kinds = []
+        if word.loc[idx]:
+            kinds.append("センターワード")
+        if staff.loc[idx]:
+            kinds.append("センター職員")
+        if gov.loc[idx]:
+            kinds.append("消費者庁")
+        return "・".join(kinds)
+
+    sub["center_kind"] = [_kind(i) for i in sub.index]
+    for c in cols:
+        if c not in sub.columns:
+            sub[c] = ""
+    if keyword:
+        text = sub["note_negative"].fillna("") + " " + sub["note_positive"].fillna("")
+        sub = sub[text.str.contains(keyword, na=False, case=False, regex=False)]
+    return sub[cols].sort_values("timestamp", ascending=False).reset_index(drop=True)
+
+
 def center_breakdown(df: pd.DataFrame, group_col: str) -> pd.DataFrame:
     center = df[df["voc_center_word"] | df["voc_center_staff"]].copy()
     if center.empty:

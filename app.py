@@ -1165,7 +1165,9 @@ st.caption(
     "「消費者センターワードあり」＋「消費者センター職員からの入電」を"
     "センター系として集計しています。"
 )
-tc_month, tc1, tc2, tc3 = st.tabs(["📈 月次推移", "解約理由別", "コース別", "定期回数別"])
+tc_month, tc1, tc2, tc3, tc_text = st.tabs(
+    ["📈 月次推移", "解約理由別", "コース別", "定期回数別", "📝 自由記述"]
+)
 
 # === 月次推移: センターワード / センター職員 / 消費者庁 を月毎に集計 ===
 with tc_month:
@@ -1252,6 +1254,72 @@ with tc3:
         ),
         use_container_width=True,
     )
+
+# === 自由記述: センター系としてカウントされた応対の本文を一覧表示 ===
+with tc_text:
+    _center_all = metrics.center_records(fdf)
+    if _center_all.empty:
+        st.info("この条件ではセンター系のデータがありません。")
+    else:
+        _kind_opts = [k for k in ["センターワード", "センター職員", "消費者庁"]
+                      if _center_all["center_kind"].str.contains(k, regex=False).any()]
+        _ctc = st.columns([1, 1])
+        with _ctc[0]:
+            _f_kinds = st.multiselect(
+                "区分", _kind_opts, default=_kind_opts, key="center_text_kind",
+            )
+        with _ctc[1]:
+            _c_kw = st.text_input(
+                "キーワード検索（本文）", key="center_text_kw", placeholder="例: 返金",
+            )
+        _only_text = st.checkbox(
+            "自由記述が入っている応対だけ表示", value=False, key="center_text_only",
+        )
+
+        _center_rec = metrics.center_records(fdf, keyword=_c_kw)
+        if _f_kinds:
+            import re as _re
+            _kpat = "|".join(_re.escape(k) for k in _f_kinds)
+            _center_rec = _center_rec[
+                _center_rec["center_kind"].str.contains(_kpat, regex=True)
+            ]
+        else:
+            _center_rec = _center_rec.iloc[0:0]
+        if _only_text:
+            _has_text = (
+                _center_rec["note_negative"].fillna("").str.strip()
+                + _center_rec["note_positive"].fillna("").str.strip()
+            ) != ""
+            _center_rec = _center_rec[_has_text]
+
+        st.caption(
+            f"該当 {len(_center_rec):,} 件 ／ センター系 全 {len(_center_all):,} 件"
+            "（月次推移と同じ対象：センターワード・センター職員・消費者庁）"
+        )
+        _show_cols = [
+            "timestamp", "call_center", "agent", "center_kind",
+            "note_negative", "note_positive", "product", "course",
+            "subscription_count", "cancel_reason", "escalation_cause",
+        ]
+        # ポジ本文が 1 件も無ければ列ごと非表示
+        if (_center_rec["note_positive"].fillna("").str.strip() == "").all():
+            _show_cols.remove("note_positive")
+        st.dataframe(
+            _center_rec[_show_cols].rename(
+                columns={
+                    "timestamp": "日時", "call_center": "CC", "agent": "担当者",
+                    "center_kind": "区分", "note_negative": "自由記述（ネガ）",
+                    "note_positive": "自由記述（ポジ）", "product": "商品",
+                    "course": "コース", "subscription_count": "定期回数",
+                    "cancel_reason": "解約理由", "escalation_cause": "温度感原因",
+                }
+            ),
+            use_container_width=True, hide_index=True, height=420,
+            column_config={
+                "自由記述（ネガ）": st.column_config.TextColumn(width="large"),
+                "自由記述（ポジ）": st.column_config.TextColumn(width="large"),
+            },
+        )
 
 st.markdown("---")
 
