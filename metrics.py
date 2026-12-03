@@ -457,16 +457,13 @@ def center_monthly(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def center_records(df: pd.DataFrame, keyword: str = "") -> pd.DataFrame:
-    """センター系としてカウントされた応対記録を 1 行ずつ返す（自由記述の確認用）。
+    """センター系としてカウントされた応対記録を 1 行ずつ返す（詳細確認用）。
 
     対象は月次推移と同じ「センターワード / センター職員 / 消費者庁」のいずれか。
-    戻り値には区分（どの理由でカウントされたか）と自由記述（ネガ・ポジ）を含む。
+    列は元スプレッドシート（応対記録フォーム）と同じ並び。ブランドに無い列は空文字。
+    `center_kind` = どの理由でカウントされたか。
     """
-    cols = [
-        "timestamp", "call_center", "agent", "center_kind", "product", "course",
-        "subscription_count", "cancel_reason", "escalation_cause",
-        "note_negative", "note_positive",
-    ]
+    cols = CENTER_RECORD_COLUMNS
     if df is None or df.empty:
         return pd.DataFrame(columns=cols)
 
@@ -495,9 +492,22 @@ def center_records(df: pd.DataFrame, keyword: str = "") -> pd.DataFrame:
         if c not in sub.columns:
             sub[c] = ""
     if keyword:
-        text = sub["note_negative"].fillna("") + " " + sub["note_positive"].fillna("")
+        text = sub["note_negative"].fillna("").astype(str)
+        for c in ("note_positive", "escalation_cause", "cancel_reason", "voc"):
+            text = text + " " + sub[c].fillna("").astype(str)
         sub = sub[text.str.contains(keyword, na=False, case=False, regex=False)]
     return sub[cols].sort_values("timestamp", ascending=False).reset_index(drop=True)
+
+
+# センター系 詳細一覧の列（元スプレッドシートの並び）
+CENTER_RECORD_COLUMNS: list[str] = [
+    "timestamp", "agent", "customer_id", "tv_purchase", "product", "request",
+    "course", "subscription_count", "retention_result",
+    "premium_receive_count", "banshaku_action", "cancel_reason",
+    "voc", "escalation_cause", "note_negative",
+    "positive_kind", "note_positive", "child_age",
+    "call_center", "center_kind",
+]
 
 
 def center_breakdown(df: pd.DataFrame, group_col: str) -> pd.DataFrame:

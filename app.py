@@ -1166,7 +1166,7 @@ st.caption(
     "センター系として集計しています。"
 )
 tc_month, tc1, tc2, tc3, tc_text = st.tabs(
-    ["📈 月次推移", "解約理由別", "コース別", "定期回数別", "📝 自由記述"]
+    ["📈 月次推移", "解約理由別", "コース別", "定期回数別", "📝 詳細一覧"]
 )
 
 # === 月次推移: センターワード / センター職員 / 消費者庁 を月毎に集計 ===
@@ -1255,7 +1255,7 @@ with tc3:
         use_container_width=True,
     )
 
-# === 自由記述: センター系としてカウントされた応対の本文を一覧表示 ===
+# === 詳細一覧: センター系としてカウントされた応対を、元スプシと同じ列並びで表示 ===
 with tc_text:
     _center_all = metrics.center_records(fdf)
     if _center_all.empty:
@@ -1263,17 +1263,24 @@ with tc_text:
     else:
         _kind_opts = [k for k in ["センターワード", "センター職員", "消費者庁"]
                       if _center_all["center_kind"].str.contains(k, regex=False).any()]
-        _ctc = st.columns([1, 1])
+        _cc_opts = sorted([c for c in _center_all["call_center"].unique() if c])
+        _ctc = st.columns([1, 1, 1])
         with _ctc[0]:
             _f_kinds = st.multiselect(
                 "区分", _kind_opts, default=_kind_opts, key="center_text_kind",
             )
         with _ctc[1]:
+            _f_ccs = st.multiselect(
+                "コールセンター", _cc_opts, default=_cc_opts, key="center_text_cc",
+            )
+        with _ctc[2]:
             _c_kw = st.text_input(
-                "キーワード検索（本文）", key="center_text_kw", placeholder="例: 返金",
+                "キーワード検索", key="center_text_kw",
+                placeholder="例: 返金（本文・理由・VOCから検索）",
             )
         _only_text = st.checkbox(
-            "自由記述が入っている応対だけ表示", value=False, key="center_text_only",
+            "「内容を簡単にご記載ください」が入っている応対だけ表示",
+            value=False, key="center_text_only",
         )
 
         _center_rec = metrics.center_records(fdf, keyword=_c_kw)
@@ -1285,40 +1292,94 @@ with tc_text:
             ]
         else:
             _center_rec = _center_rec.iloc[0:0]
+        _center_rec = _center_rec[_center_rec["call_center"].isin(_f_ccs)]
         if _only_text:
             _has_text = (
-                _center_rec["note_negative"].fillna("").str.strip()
-                + _center_rec["note_positive"].fillna("").str.strip()
+                _center_rec["note_negative"].fillna("").astype(str).str.strip()
+                + _center_rec["note_positive"].fillna("").astype(str).str.strip()
             ) != ""
             _center_rec = _center_rec[_has_text]
+        _center_rec = _center_rec.reset_index(drop=True)
 
         st.caption(
             f"該当 {len(_center_rec):,} 件 ／ センター系 全 {len(_center_all):,} 件"
-            "（月次推移と同じ対象：センターワード・センター職員・消費者庁）"
+            "（月次推移と同じ対象：センターワード・センター職員・消費者庁）。"
+            "行をクリックすると、下に全項目が表示されます。"
         )
+
+        # 元スプシの見出しに合わせた表示名（特別コースはブランド名に追従）
+        _sp = _special_course or "特別コース"
+        _center_labels = {
+            "timestamp": "タイムスタンプ",
+            "agent": "担当者",
+            "customer_id": "顧客番号",
+            "tv_purchase": "TVからの購入",
+            "product": "商品名",
+            "request": "お客様のご希望",
+            "course": "ご注文コース",
+            "subscription_count": "定期回数",
+            "retention_result": "継続応援",
+            "premium_receive_count": f"{_sp} 受取回数",
+            "banshaku_action": f"{_sp} 対応内容",
+            "cancel_reason": "解約希望理由",
+            "voc": "VOC",
+            "escalation_cause": "温度感が上がった原因",
+            "note_negative": "内容（ネガ）",
+            "positive_kind": "嬉しい内容",
+            "note_positive": "内容（ポジ）",
+            "child_age": "お子様の年齢",
+        }
+
+        def _blank(s: pd.Series) -> pd.Series:
+            return s.isna() | (s.astype(str).str.strip() == "")
+
+        # このブランド・この条件で 1 件も値が無い列は表示しない（例: HAN.d 以外の TV 列）
         _show_cols = [
-            "timestamp", "call_center", "agent", "center_kind",
-            "note_negative", "note_positive", "product", "course",
-            "subscription_count", "cancel_reason", "escalation_cause",
+            c for c in _center_labels
+            if c in _center_rec.columns
+            and (c in ("timestamp", "agent", "voc", "note_negative")
+                 or not _blank(_center_rec[c]).all())
         ]
-        # ポジ本文が 1 件も無ければ列ごと非表示
-        if (_center_rec["note_positive"].fillna("").str.strip() == "").all():
-            _show_cols.remove("note_positive")
-        st.dataframe(
-            _center_rec[_show_cols].rename(
-                columns={
-                    "timestamp": "日時", "call_center": "CC", "agent": "担当者",
-                    "center_kind": "区分", "note_negative": "自由記述（ネガ）",
-                    "note_positive": "自由記述（ポジ）", "product": "商品",
-                    "course": "コース", "subscription_count": "定期回数",
-                    "cancel_reason": "解約理由", "escalation_cause": "温度感原因",
-                }
-            ),
-            use_container_width=True, hide_index=True, height=420,
+        _table = _center_rec[_show_cols].rename(columns=_center_labels)
+        _table["タイムスタンプ"] = pd.to_datetime(
+            _table["タイムスタンプ"], errors="coerce"
+        ).dt.strftime("%Y/%m/%d %H:%M")
+
+        _wide = {"内容（ネガ）", "内容（ポジ）", "解約希望理由", "温度感が上がった原因"}
+        _event = st.dataframe(
+            _table,
+            use_container_width=True, hide_index=True, height=460,
             column_config={
-                "自由記述（ネガ）": st.column_config.TextColumn(width="large"),
-                "自由記述（ポジ）": st.column_config.TextColumn(width="large"),
+                name: st.column_config.TextColumn(width="large")
+                for name in _table.columns if name in _wide
             },
+            on_select="rerun", selection_mode="single-row",
+            key="center_detail_table",
+        )
+
+        # 選択した 1 件を全項目そのまま表示（長い本文も切れずに読める）
+        _sel_rows = list(getattr(getattr(_event, "selection", None), "rows", []) or [])
+        if _sel_rows and _sel_rows[0] < len(_table):
+            _row = _table.iloc[_sel_rows[0]]
+            with st.container(border=True):
+                st.markdown(
+                    f"**{_row['タイムスタンプ']}　{_row['担当者']}**　"
+                    f"（{_center_rec.iloc[_sel_rows[0]]['center_kind']}）"
+                )
+                for _label, _val in _row.items():
+                    if _label in ("タイムスタンプ", "担当者"):
+                        continue
+                    _txt = "" if pd.isna(_val) else str(_val).strip()
+                    st.markdown(f"**{_label}**：{_txt if _txt else '—'}")
+        else:
+            st.caption("👆 表の行をクリックすると、その応対の全項目をここに表示します。")
+
+        st.download_button(
+            "この一覧を CSV でダウンロード",
+            data=_table.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"center_detail_{date_from}_{date_to}.csv",
+            mime="text/csv",
+            key="center_detail_csv",
         )
 
 st.markdown("---")
